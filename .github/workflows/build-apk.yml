@@ -16,57 +16,123 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      # 1. Загрузка репозитория
+      - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Configure Android SDK
+      # 3. Android SDK
+      - name: Setup Android SDK
+        shell: bash
         run: |
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> $GITHUB_PATH
-          echo "$ANDROID_HOME/platform-tools" >> $GITHUB_PATH
-          find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
-      - name: Install Android packages
-        run: |
-          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          test -n "$SDKMANAGER"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" \
+            -type f -name sdkmanager | sort -V | tail -n 1)
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "ERROR: sdkmanager not found"
+            exit 1
+          fi
+
           yes | "$SDKMANAGER" --licenses || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
-      - name: Extract game
+          "$SDKMANAGER" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
+
+      # 4. Автоматический поиск ZIP
+      - name: Find and extract game ZIP
+        shell: bash
         run: |
-          mkdir -p project
-          unzip -o CrystalQuest_GitHub_APK.zip -d project
-          test -f project/settings.gradle
-          test -f project/app/build.gradle
-          test -f project/app/src/main/AndroidManifest.xml
+          ZIP_FILE=$(find . -maxdepth 1 -type f \
+            -iname 'CrystalQuest*.zip' | head -n 1)
 
+          if [ -z "$ZIP_FILE" ]; then
+            echo "ERROR: CrystalQuest ZIP not found!"
+            ls -la
+            exit 1
+          fi
+
+          echo "Found archive: $ZIP_FILE"
+
+          mkdir -p project
+          unzip -o "$ZIP_FILE" -d project
+
+          echo "Extracted files:"
+          find project -maxdepth 3 -type f | head -100
+
+      # 5. Автоматический поиск Android-проекта
+      - name: Find Android project
+        shell: bash
+        run: |
+          SETTINGS=$(find project -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            | head -n 1)
+
+          if [ -z "$SETTINGS" ]; then
+            echo "ERROR: settings.gradle not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS")
+
+          if [ ! -f "$PROJECT_DIR/app/build.gradle" ] && \
+             [ ! -f "$PROJECT_DIR/app/build.gradle.kts" ]; then
+            echo "ERROR: Android app module not found"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project: $PROJECT_DIR"
+
+      # 6. Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      # 7. Сборка игры
+      - name: Build Crystal Quest APK
         run: |
-          cd project
+          cd "$PROJECT_DIR"
           gradle --no-daemon assembleDebug
 
-      - name: Verify APK
+      # 8. Проверка APK
+      - name: Find APK
+        shell: bash
         run: |
-          test -f project/app/build/outputs/apk/debug/app-debug.apk
-          ls -lh project/app/build/outputs/apk/debug/app-debug.apk
+          APK=$(find "$PROJECT_DIR" -type f \
+            -path '*/build/outputs/apk/debug/*.apk' \
+            | head -n 1)
 
-      - name: Upload APK
+          if [ -z "$APK" ]; then
+            echo "ERROR: APK was not generated"
+            exit 1
+          fi
+
+          mkdir -p output
+          cp "$APK" output/CrystalQuest.apk
+
+          ls -lh output/CrystalQuest.apk
+
+      # 9. Выдача готового APK
+      - name: Upload Crystal Quest APK
         uses: actions/upload-artifact@v4
         with:
           name: CrystalQuest-APK
-          path: project/app/build/outputs/apk/debug/app-debug.apk
+          path: output/CrystalQuest.apk
           if-no-files-found: error
           retention-days: 7
           
