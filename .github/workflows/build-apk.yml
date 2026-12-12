@@ -4,45 +4,78 @@ name: Build Crystal Quest APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      # 1. Получаем файлы репозитория
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - name: Extract project
-        run: |
-          unzip -o CrystalQuest_GitHub_APK.zip -d project
-
-      - uses: actions/setup-java@v4
+      # 2. Устанавливаем Java
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
+      # 3. Устанавливаем Android SDK
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: ''
 
-      - name: Install SDK packages
+      # 4. Находим SDK Manager и устанавливаем компоненты
+      - name: Install Android SDK packages
+        shell: bash
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found"
+            exit 1
+          fi
+          echo "SDK Manager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
 
-      - uses: gradle/actions/setup-gradle@v4
+      # 5. Распаковываем архив
+      - name: Extract game project
+        run: |
+          unzip -o CrystalQuest_GitHub_APK.zip -d project
+          echo "Project files:"
+          ls -la project
+
+      # 6. Устанавливаем Gradle
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
+      # 7. Собираем APK
       - name: Build APK
         run: |
-          cd project/CrystalQuestAndroid
-          gradle assembleDebug
+          cd project
+          gradle --no-daemon assembleDebug
 
+      # 8. Проверяем APK
+      - name: Check APK
+        run: |
+          ls -lh project/app/build/outputs/apk/debug/
+          test -f project/app/build/outputs/apk/debug/app-debug.apk
+
+      # 9. Загружаем готовый APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: CrystalQuest-APK
-          path: project/CrystalQuestAndroid/app/build/outputs/apk/debug/app-debug.apk
+          path: project/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
           
